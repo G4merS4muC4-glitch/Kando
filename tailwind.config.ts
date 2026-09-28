@@ -100,6 +100,29 @@ const config: Config = {
           "0%": { transform: "translateY(100%)" },
           "100%": { transform: "translateY(0)" },
         },
+        // Icone que "pula" ao virar a aba ativa da barra de baixo.
+        iconePop: {
+          "0%": { transform: "scale(1)" },
+          "35%": { transform: "scale(1.24) translateY(-2px)" },
+          "65%": { transform: "scale(0.94)" },
+          "100%": { transform: "scale(1)" },
+        },
+        // Item entrando em cascata (listas, folhas). Usa `translate` (e nao
+        // transform) para nao brigar com o aperto (scale) depois de assentar.
+        entrarItem: {
+          "0%": { opacity: "0", translate: "0 10px" },
+          "100%": { opacity: "1", translate: "0 0" },
+        },
+        // Conteudo de uma aba entrando de lado ao trocar de aba.
+        entrarAba: {
+          "0%": { opacity: "0", translate: "10px 0" },
+          "100%": { opacity: "1", translate: "0 0" },
+        },
+        // Abinha do timer crescendo a partir da pilula.
+        abrirAbinha: {
+          "0%": { opacity: "0", scale: "0.94", translate: "0 8px" },
+          "100%": { opacity: "1", scale: "1", translate: "0 0" },
+        },
         // Pagina nova entrando (troca de aba da navegacao).
         entrarPagina: {
           "0%": { opacity: "0", transform: "translateY(10px)" },
@@ -124,7 +147,12 @@ const config: Config = {
         entraDir: "entraDir 0.3s cubic-bezier(0.22, 1, 0.36, 1)",
         entraEsq: "entraEsq 0.3s cubic-bezier(0.22, 1, 0.36, 1)",
         subirSheet: "subirSheet 0.28s cubic-bezier(0.22, 1, 0.36, 1)",
-        folhaSobe: "folhaSobe 0.36s cubic-bezier(0.22, 1, 0.36, 1)",
+        // Mola curta: passa um tico do lugar e assenta (como as folhas do iOS).
+        folhaSobe: "folhaSobe 0.46s cubic-bezier(0.2, 1.12, 0.3, 1)",
+        iconePop: "iconePop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)",
+        entrarItem: "entrarItem 0.38s cubic-bezier(0.22, 1, 0.36, 1) both",
+        entrarAba: "entrarAba 0.28s cubic-bezier(0.22, 1, 0.36, 1)",
+        abrirAbinha: "abrirAbinha 0.3s cubic-bezier(0.34, 1.4, 0.64, 1)",
         // Sem "fill-mode": no fim o transform sai, senao os modais (position: fixed)
         // ficariam presos dentro da pagina.
         entrarPagina: "entrarPagina 0.32s cubic-bezier(0.22, 1, 0.36, 1)",
@@ -133,6 +161,8 @@ const config: Config = {
       transitionTimingFunction: {
         // Easing suave padrao (sai rapido, assenta devagar) para hovers e lifts.
         suave: "cubic-bezier(0.22, 1, 0.36, 1)",
+        // Mola: passa um pouco do alvo e volta (indicadores que deslizam).
+        mola: "cubic-bezier(0.34, 1.4, 0.64, 1)",
       },
       fontFamily: {
         // Sora para todo o corpo e interface; fallback de sistema caso a fonte nao carregue.

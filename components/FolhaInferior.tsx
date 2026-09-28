@@ -76,7 +76,7 @@ export default function FolhaInferior({
   return createPortal(
     <div className="fixed inset-0 z-[70] flex flex-col justify-end" role="dialog" aria-modal="true">
       <div
-        className={`absolute inset-0 bg-marca-preto/45 transition-opacity duration-200 ${
+        className={`absolute inset-0 bg-marca-preto/45 backdrop-blur-[2px] transition-opacity duration-200 ${
           saindo ? "opacity-0" : "animate-fadeIn"
         }`}
         onPointerDown={() => {

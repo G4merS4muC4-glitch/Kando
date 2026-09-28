@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Maximize2, CheckCircle2, RotateCcw, Timer, ArrowRight, Hand } from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { useApontamentos } from "@/lib/apontamentosProvider";
@@ -68,17 +68,60 @@ export default function QuadroMobile({
     };
   }, []);
 
+  // Destaque da aba: uma pilula so, que desliza entre as abas ACOMPANHANDO o dedo
+  // (posicao e largura interpoladas entre a aba atual e a proxima, conforme o
+  // quanto a pagina ja andou). Imperativo, sem re-render a cada quadro.
+  const indicadorRef = useRef<HTMLSpanElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const posicionarIndicador = useCallback(() => {
+    const t = trilhoRef.current;
+    const ind = indicadorRef.current;
+    const abas = abasRef.current;
+    if (!t || !ind || !abas || t.clientWidth === 0) return;
+    const pills = Array.from(abas.querySelectorAll<HTMLElement>("[role=tab]"));
+    if (pills.length === 0) return;
+    const p = t.scrollLeft / t.clientWidth;
+    const i = Math.max(0, Math.min(pills.length - 1, Math.floor(p)));
+    const f = Math.max(0, Math.min(1, p - i));
+    const a = pills[i];
+    const b = pills[Math.min(pills.length - 1, i + 1)];
+    ind.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * f}px`;
+    ind.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * f}px)`;
+  }, []);
+
   // A aba ativa acompanha o dedo (a pagina mais visivel) e fica sempre a vista.
   function aoRolar() {
     const t = trilhoRef.current;
     if (!t || t.clientWidth === 0) return;
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        posicionarIndicador();
+      });
+    }
     const i = Math.round(t.scrollLeft / t.clientWidth);
     if (i !== ativa) setAtiva(i);
   }
   useEffect(() => {
-    const aba = abasRef.current?.children[ativa] as HTMLElement | undefined;
+    const aba = abasRef.current?.querySelectorAll<HTMLElement>("[role=tab]")[ativa];
     aba?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }, [ativa]);
+  // Reposiciona ao montar, ao mudar o conteudo das abas (contadores) e ao girar a tela.
+  useEffect(() => {
+    posicionarIndicador();
+    window.addEventListener("resize", posicionarIndicador);
+    return () => {
+      window.removeEventListener("resize", posicionarIndicador);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, [posicionarIndicador, porEtapa, etapas]);
+
+  // Contador que muda (card movido) "salta" para chamar o olho, mas nao no load.
+  const [animarContagem, setAnimarContagem] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setAnimarContagem(true), 600);
+    return () => window.clearTimeout(id);
+  }, []);
 
   function irPara(i: number) {
     const t = trilhoRef.current;
@@ -113,12 +156,19 @@ export default function QuadroMobile({
         ref={abasRef}
         role="tablist"
         aria-label="Etapas do quadro"
-        className="sem-barra flex shrink-0 gap-1.5 overflow-x-auto border-b border-marca-cinza/20 bg-white px-3 py-2"
+        className="sem-barra relative flex shrink-0 gap-1.5 overflow-x-auto border-b border-marca-cinza/20 bg-white px-3 py-2"
       >
+        {/* A pilula que desliza (atras das abas; posicionada por posicionarIndicador) */}
+        <span
+          ref={indicadorRef}
+          aria-hidden
+          className={`pointer-events-none absolute left-0 top-2 h-[calc(100%-1rem)] rounded-full shadow-card transition-colors duration-300 ${
+            etapas[ativa]?.id === etapaPostado.id ? "bg-marca-verde" : "bg-marca-azulEscuro"
+          }`}
+        />
         {etapas.map((e, i) => {
           const qtd = porEtapa.get(e.id)?.length ?? 0;
           const sel = i === ativa;
-          const postado = e.id === etapaPostado.id;
           return (
             <button
               key={e.id}
@@ -126,21 +176,16 @@ export default function QuadroMobile({
               role="tab"
               aria-selected={sel}
               onClick={() => irPara(i)}
-              className={`pressionavel flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-bold transition-colors duration-200 ${
-                sel
-                  ? postado
-                    ? "bg-marca-verde text-white shadow-card"
-                    : "bg-marca-azulEscuro text-white shadow-card"
-                  : qtd > 0
-                    ? "bg-marca-branco text-marca-azulEscuro"
-                    : "bg-marca-branco text-marca-cinza/70"
+              className={`pressionavel relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-bold transition-colors duration-200 ${
+                sel ? "text-white" : qtd > 0 ? "text-marca-azulEscuro" : "text-marca-cinza/70"
               }`}
             >
               <span className="whitespace-nowrap">{e.titulo}</span>
               <span
-                className={`min-w-[1.25rem] rounded-full px-1.5 text-center text-[11px] leading-5 ${
+                key={qtd}
+                className={`min-w-[1.25rem] rounded-full px-1.5 text-center text-[11px] leading-5 transition-colors duration-200 ${
                   sel ? "bg-white/20 text-white" : qtd > 0 ? "bg-marca-laranja text-white" : "bg-marca-cinza/15"
-                }`}
+                } ${animarContagem ? "motion-safe:animate-pop" : ""}`}
               >
                 {qtd}
               </span>
@@ -174,8 +219,14 @@ export default function QuadroMobile({
               )}
 
               <div className="flex flex-col gap-2.5">
-                {lista.map((card) => (
-                  <CardSeguravel key={card.id} card={card} onAbrir={onAbrir} onSegurar={abrirAcoes} />
+                {lista.map((card, j) => (
+                  <CardSeguravel
+                    key={card.id}
+                    card={card}
+                    ordem={j}
+                    onAbrir={onAbrir}
+                    onSegurar={abrirAcoes}
+                  />
                 ))}
               </div>
 
@@ -243,13 +294,18 @@ export default function QuadroMobile({
   );
 }
 
-/** Card do quadro no celular: toque abre, segurar abre as acoes. */
+/**
+ * Card do quadro no celular: toque abre, segurar abre as acoes. Entra em cascata
+ * (pela `ordem` na lista), inclusive ao chegar numa etapa depois de movido.
+ */
 function CardSeguravel({
   card,
+  ordem,
   onAbrir,
   onSegurar,
 }: {
   card: CardConteudo;
+  ordem: number;
   onAbrir: (id: string) => void;
   onSegurar: (id: string) => void;
 }) {
@@ -260,7 +316,8 @@ function CardSeguravel({
       onAbrir={onAbrir}
       onClick={() => onAbrir(card.id)}
       {...pressao}
-      className="pressionavel select-none [-webkit-touch-callout:none]"
+      style={{ animationDelay: `${Math.min(ordem, 8) * 45}ms` }}
+      className="select-none [-webkit-touch-callout:none] motion-safe:animate-entrarItem"
     />
   );
 }
@@ -297,7 +354,7 @@ function AcoesDoCard({
   return (
     <FolhaInferior onFechar={onFechar} titulo={card.titulo || "Sem título"} subtitulo={`Em ${etapaPorId(card.etapa).titulo}`}>
       <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-marca-cinza">Mover para</p>
-      <div className="flex flex-col gap-1.5">
+      <div className="cascata flex flex-col gap-1.5">
         {etapas.map((e) => {
           const aqui = e.id === card.etapa;
           const ehPostado = e.id === etapaPostado.id;
@@ -326,7 +383,7 @@ function AcoesDoCard({
         })}
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-2">
+      <div className="cascata mt-4 grid grid-cols-3 gap-2">
         <AcaoGrande icone={<Maximize2 size={20} aria-hidden />} onClick={onAbrir}>
           Abrir
         </AcaoGrande>

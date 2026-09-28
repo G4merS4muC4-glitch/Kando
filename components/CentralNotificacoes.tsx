@@ -196,7 +196,7 @@ export default function CentralNotificacoes() {
                   <p className="text-sm text-marca-cinza">Nada urgente. Tudo em dia!</p>
                 </div>
               ) : (
-                <ul className="space-y-1.5">
+                <ul className="cascata space-y-1.5">
                   {visiveis.map(({ card, dias }) => (
                     <li key={card.id}>
                       <ItemNotificacao

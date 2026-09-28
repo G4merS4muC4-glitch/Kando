@@ -90,6 +90,31 @@ summary,
     0 -10px 30px -18px rgba(0, 41, 82, 0.25);
 }
 
+/* Cascata: os filhos diretos entram um apos o outro (listas das folhas de baixo,
+   menus). So com movimento liberado no aparelho. */
+@media (prefers-reduced-motion: no-preference) {
+  .cascata > * {
+    animation: entrarItem 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cascata > *:nth-child(2) { animation-delay: 35ms; }
+  .cascata > *:nth-child(3) { animation-delay: 70ms; }
+  .cascata > *:nth-child(4) { animation-delay: 105ms; }
+  .cascata > *:nth-child(5) { animation-delay: 140ms; }
+  .cascata > *:nth-child(6) { animation-delay: 175ms; }
+  .cascata > *:nth-child(7) { animation-delay: 210ms; }
+  .cascata > *:nth-child(n + 8) { animation-delay: 240ms; }
+}
+@keyframes entrarItem {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pressionavel:active {
     transform: none;

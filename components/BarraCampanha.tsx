@@ -135,7 +135,7 @@ export default function BarraCampanha({
     </div>
     {menuAberto && (
       <FolhaInferior onFechar={() => setMenuAberto(false)} titulo={campanha.nome} subtitulo="Ações da campanha">
-        <div className="flex flex-col gap-1.5">
+        <div className="cascata flex flex-col gap-1.5">
           <ItemMenu
             icone={<ListChecks size={20} aria-hidden />}
             titulo="Novo projeto"

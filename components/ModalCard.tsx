@@ -719,8 +719,13 @@ export default function ModalCard({
           })}
         </div>
 
-        {/* Conteudo das abas (altura fixa do modal: o miolo rola, o tamanho nao muda) */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] espacoso:px-5 espacoso:py-5 baixo:py-2.5">
+        {/* Conteudo das abas (altura fixa do modal: o miolo rola, o tamanho nao
+            muda). A chave e a aba: ao trocar, o conteudo entra deslizando de lado
+            e a aba nova comeca do topo. */}
+        <div
+          key={aba}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] motion-safe:animate-entrarAba espacoso:px-5 espacoso:py-5 baixo:py-2.5"
+        >
           {aba === "projeto" && ehProjeto && <AbaProjeto card={card} />}
 
           {aba === "visao" && (
@@ -1182,7 +1187,7 @@ export default function ModalCard({
 
     {etapasAberto && (
       <FolhaInferior onFechar={() => setEtapasAberto(false)} titulo="Mover para" subtitulo={card.titulo || "Sem título"}>
-        <div className="flex flex-col gap-1.5">
+        <div className="cascata flex flex-col gap-1.5">
           {etapas.map((e) => {
             const aqui = e.id === card.etapa;
             return (

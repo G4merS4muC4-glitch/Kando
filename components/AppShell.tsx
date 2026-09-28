@@ -1,13 +1,13 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { BoardProvider } from "@/lib/store";
 import { ApontamentosProvider } from "@/lib/apontamentosProvider";
 import { ContagensProvider } from "@/lib/contagensProvider";
 import { OrgProvider, useOrg } from "@/lib/orgProvider";
 import Topo from "./Topo";
-import BarraNavInferior from "./BarraNavInferior";
+import BarraNavInferior, { indiceDaAba } from "./BarraNavInferior";
 import CartaoTimerFlutuante from "./CartaoTimerFlutuante";
 import CartaoContagemFlutuante from "./contagens/CartaoContagemFlutuante";
 import CentralNotificacoes from "./CentralNotificacoes";
@@ -40,6 +40,19 @@ function ShellComOrg({ children }: { children: ReactNode }) {
   const { pronto, semOrg, orgId, erro } = useOrg();
   const naOnboarding = caminho.startsWith("/onboarding");
 
+  // Direcao da entrada da pagina: comparada com a aba anterior uma vez por troca
+  // de caminho (memo), para um re-render nao reiniciar a animacao no meio.
+  const abaAnterior = useRef<number | null>(null);
+  const animacaoEntrada = useMemo(() => {
+    const atual = indiceDaAba(caminho);
+    const antes = abaAnterior.current;
+    if (antes === null || antes < 0 || atual < 0 || antes === atual) return "motion-safe:animate-entrarPagina";
+    return atual > antes ? "motion-safe:animate-entraDir" : "motion-safe:animate-entraEsq";
+  }, [caminho]);
+  useEffect(() => {
+    abaAnterior.current = indiceDaAba(caminho);
+  }, [caminho]);
+
   // Logado e sem nenhuma organizacao: leva para criar a primeira.
   useEffect(() => {
     if (pronto && semOrg && !naOnboarding) router.replace("/onboarding");
@@ -61,9 +74,10 @@ function ShellComOrg({ children }: { children: ReactNode }) {
             <AvisoErroCarregar />
             <div className="flex h-dvh flex-col bg-marca-branco">
               <Topo />
-              {/* Cada pagina entra deslizando de leve ao trocar de aba (a chave e o
-                  caminho: so anima quando a pagina muda). */}
-              <div key={caminho} className="flex min-h-0 flex-1 flex-col motion-safe:animate-entrarPagina">
+              {/* Cada pagina entra ao trocar de aba (a chave e o caminho: so anima
+                  quando a pagina muda): pela direita indo para uma aba a direita,
+                  pela esquerda voltando; subindo de leve nas demais trocas. */}
+              <div key={caminho} className={`flex min-h-0 flex-1 flex-col ${animacaoEntrada}`}>
                 {children}
               </div>
               {/* Barra de navegacao do mobile, com o timer no meio (no desktop some

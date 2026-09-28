@@ -290,8 +290,11 @@ export default function CartaoTimerFlutuante() {
         paraCima ? "bottom-full mb-2 flex-col-reverse" : "top-full mt-2 flex-col"
       }`}
     >
+      {/* A abinha cresce a partir da pilula (origem no lado dela), com um leve quique */}
       <div
-        className={`tp-glass tp-glass-claro ${arraste.arrastando ? "tp-glass-elevado" : ""} animate-fadeIn`}
+        className={`tp-glass tp-glass-claro ${arraste.arrastando ? "tp-glass-elevado" : ""} ${
+          paraCima ? "origin-bottom" : "origin-top"
+        } animate-fadeIn motion-safe:animate-abrirAbinha`}
       >
         <div className="relative z-10 flex items-center gap-2 p-3 pb-1.5">
           <input
