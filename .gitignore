@@ -1,5 +1,6 @@
 # dependencias
 /node_modules
+/mcp/node_modules
 /.pnp
 .pnp.js
 

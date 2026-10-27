@@ -1,0 +1,20 @@
+{
+  "name": "kando-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Servidor MCP do Kando: o Claude (e o Hermes) consultam e editam campanhas, cards e horas.",
+  "type": "module",
+  "scripts": {
+    "entrar": "node entrar.ts",
+    "verificar": "tsc -p ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@supabase/supabase-js": "^2.118.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2"
+  }
+}
