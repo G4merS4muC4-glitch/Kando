@@ -92,13 +92,14 @@ async function principal() {
     const sb = createClient(url, chave, {
       auth: { storage: armazenamento, persistSession: true, autoRefreshToken: false, detectSessionInUrl: false },
     });
-    const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+    const { data: login, error } = await sb.auth.signInWithPassword({ email, password: senha });
     if (error) {
       console.error(`\nNao deu para entrar: ${error.message}`);
       process.exit(1);
     }
     if (organizacoes.length === 0) {
-      const { data } = await sb.from("org_members").select("organizations(id, nome)");
+      // So as minhas linhas: o RLS tambem mostra os colegas das minhas organizacoes.
+      const { data } = await sb.from("org_members").select("organizations(id, nome)").eq("user_id", login.user.id);
       organizacoes = ((data ?? []) as unknown as { organizations: { id: string; nome: string } | null }[])
         .map((l) => l.organizations)
         .filter((o): o is { id: string; nome: string } => Boolean(o));
