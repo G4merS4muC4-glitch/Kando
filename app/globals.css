@@ -349,3 +349,39 @@ input[type="search"]::-webkit-search-cancel-button {
     animation: none;
   }
 }
+
+/* Revisao rapida das ideias: cores proprias (so tema claro, como o resto do app). */
+.revisao {
+  --rv-fundo: #f4f5fa;
+  --rv-cartao: #ffffff;
+  --rv-caixa: #f4f5fa;
+  --rv-texto: #1e2026;
+  --rv-titulo: #002952;
+  --rv-suave: #6f7893;
+  --rv-link: #044b8c;
+  --rv-borda: rgba(135, 144, 171, 0.28);
+  --rv-trilho: rgba(135, 144, 171, 0.25);
+  --rv-chip: rgba(135, 144, 171, 0.16);
+  --rv-chipAtivo: #002952;
+  --rv-chipAtivoTexto: #ffffff;
+  --rv-toast: #002952;
+  -webkit-user-select: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rv-confete {
+    animation: rvConfete 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes rvConfete {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--rv-angulo)) translateY(0) scale(0.4);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--rv-angulo)) translateY(-62px) scale(1);
+  }
+}

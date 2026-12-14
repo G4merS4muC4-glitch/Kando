@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BoardProvider } from "@/lib/store";
 import { ApontamentosProvider } from "@/lib/apontamentosProvider";
 import { ContagensProvider } from "@/lib/contagensProvider";
@@ -75,7 +75,7 @@ function ShellComOrg({ children }: { children: ReactNode }) {
            <IdeiasProvider>
             <AvisoErroCarregar />
             <div className="flex h-dvh flex-col bg-marca-branco">
-              <Topo />
+              {caminho === "/ideias" ? <TopoRecolhivel /> : <Topo />}
               {/* Cada pagina entra ao trocar de aba (a chave e o caminho: so anima
                   quando a pagina muda): pela direita indo para uma aba a direita,
                   pela esquerda voltando; subindo de leve nas demais trocas. */}
@@ -95,6 +95,64 @@ function ShellComOrg({ children }: { children: ReactNode }) {
         </ApontamentosProvider>
       </BoardProvider>
     </GuardaSenha>
+  );
+}
+
+/**
+ * Topo da tela cheia (Ideias, no computador): a barra de navegacao fica
+ * escondida acima da tela e desce quando o cursor encosta no topo; sobe de
+ * novo quando o cursor se afasta. No celular (sem mouse) o topo fica normal.
+ */
+function TopoRecolhivel() {
+  const [comMouse, setComMouse] = useState(false);
+  const [visivel, setVisivel] = useState(true); // aparece ao chegar e se recolhe sozinha
+  const caixa = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(hover: hover) and (pointer: fine) and (min-width: 640px) and (min-height: 500px)");
+    const aplicar = () => setComMouse(mq.matches);
+    aplicar();
+    mq.addEventListener("change", aplicar);
+    return () => mq.removeEventListener("change", aplicar);
+  }, []);
+
+  useEffect(() => {
+    if (!comMouse) return;
+    const recolher = window.setTimeout(() => setVisivel(false), 1100);
+    const aoMover = (e: MouseEvent) => {
+      const altura = caixa.current?.offsetHeight ?? 64;
+      if (e.clientY <= 6) {
+        window.clearTimeout(recolher);
+        setVisivel(true);
+      } else if (e.clientY > altura + 56 && !caixa.current?.contains(document.activeElement)) setVisivel(false);
+    };
+    window.addEventListener("mousemove", aoMover, { passive: true });
+    return () => {
+      window.clearTimeout(recolher);
+      window.removeEventListener("mousemove", aoMover);
+    };
+  }, [comMouse]);
+
+  if (!comMouse) return <Topo />;
+  return (
+    <>
+      <div
+        ref={caixa}
+        onFocusCapture={() => setVisivel(true)}
+        className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-suave motion-reduce:transition-none ${
+          visivel ? "translate-y-0" : "-translate-y-full"
+        }`}
+      >
+        <Topo />
+      </div>
+      {/* Puxador discreto: lembra que a barra esta ali em cima */}
+      <span
+        aria-hidden
+        className={`pointer-events-none fixed left-1/2 top-0 z-40 h-1 w-16 -translate-x-1/2 rounded-b-full bg-marca-azulEscuro/35 transition-opacity duration-300 ${
+          visivel ? "opacity-0" : "opacity-100"
+        }`}
+      />
+    </>
   );
 }
 

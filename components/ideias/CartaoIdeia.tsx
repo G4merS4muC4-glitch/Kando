@@ -5,6 +5,7 @@ import { CalendarClock, Link2, MessageSquare, SquareKanban } from "lucide-react"
 import { ROTULO_FORMATO, ROTULO_PILAR } from "@/lib/ideias";
 import type { Ideia } from "@/lib/types";
 import { Estrelas, SeloIA, resumoJanela, useMarcaDaIdeia } from "./comuns";
+import { previaDaIdeia } from "./PreviaIdeia";
 
 interface Props extends Omit<HTMLAttributes<HTMLDivElement>, "onClick"> {
   ideia: Ideia;
@@ -36,6 +37,7 @@ const CartaoIdeia = forwardRef<HTMLDivElement, Props>(function CartaoIdeia(
       className={`group relative shrink-0 select-none overflow-hidden rounded-marca border border-marca-cinza/25 bg-white p-3 pl-3.5 text-left shadow-card outline-none transition-[transform,box-shadow] duration-200 ease-suave hover:-translate-y-0.5 hover:shadow-cardHover focus-visible:ring-2 focus-visible:ring-marca-laranja ${
         arrastavel ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
       } ${descartada ? "opacity-70" : ""} ${className}`}
+      {...previaDaIdeia(ideia)}
       {...rest}
     >
       <span className="absolute inset-y-0 left-0 w-1" style={{ backgroundColor: marca.cor }} aria-hidden />

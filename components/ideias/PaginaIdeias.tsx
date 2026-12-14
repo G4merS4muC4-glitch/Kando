@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Columns3, Lightbulb, Plus, Rows3, Search, Waypoints, Zap, type LucideIcon } from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { useIdeias } from "@/lib/ideiasProvider";
@@ -23,6 +23,7 @@ import ListaIdeias from "./ListaIdeias";
 import MapaIdeias from "./MapaIdeias";
 import RevisaoRapida from "./RevisaoRapida";
 import PainelIdeia from "./PainelIdeia";
+import PreviaIdeia from "./PreviaIdeia";
 import { DialogoDescartar, DialogoVirarCard } from "./Dialogos";
 
 type Visao = "quadro" | "lista" | "mapa" | "revisao";
@@ -44,7 +45,7 @@ const CHAVE_VISAO = "kando:ideias-visao";
  */
 export default function PaginaIdeias() {
   const { marcas, cards } = useBoard();
-  const { ideias, ligacoes, temas, pronto, erroCarregar, erroSalvar, ideiaPorId, criarIdeia, atualizarIdeia, definirStatus, comentar, ligar, desligar, virarCard } =
+  const { ideias, ligacoes, temas, pronto, erroCarregar, erroSalvar, ideiaPorId, criarIdeia, atualizarIdeia, posicionarIdeias, definirStatus, desfazerDecisao, comentar, ligar, desligar, virarCard, tudoSalvo } =
     useIdeias();
   const celular = useEhCelular();
 
@@ -55,6 +56,31 @@ export default function PaginaIdeias() {
   const [descartandoId, setDescartandoId] = useState<string | null>(null);
   const [virandoId, setVirandoId] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const botaoFiltroRef = useRef<HTMLButtonElement>(null);
+  const painelFiltroRef = useRef<HTMLDivElement>(null);
+  const raizRef = useRef<HTMLDivElement>(null);
+
+  // O painel de filtros fecha no Esc e ao clicar fora dele (o menu de um seletor
+  // abre num portal, fora do painel: clicar numa opcao nao pode fechar).
+  useEffect(() => {
+    if (!filtrosAbertos) return;
+    const aoPressionar = (e: PointerEvent) => {
+      const alvo = e.target as Element | null;
+      if (!alvo || painelFiltroRef.current?.contains(alvo) || botaoFiltroRef.current?.contains(alvo)) return;
+      if (!raizRef.current?.contains(alvo)) return; // menu de seletor, no portal
+      setFiltrosAbertos(false);
+    };
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltrosAbertos(false);
+    };
+    document.addEventListener("pointerdown", aoPressionar, true);
+    document.addEventListener("keydown", aoTeclar);
+    return () => {
+      document.removeEventListener("pointerdown", aoPressionar, true);
+      document.removeEventListener("keydown", aoTeclar);
+    };
+  }, [filtrosAbertos]);
 
   // Visao inicial: a do link (?visao=), a ultima usada neste aparelho, ou a
   // revisao rapida no celular e o quadro no computador. `?ideia=<id>` abre o painel.
@@ -64,7 +90,8 @@ export default function PaginaIdeias() {
     const pedida = params.get("visao") as Visao | null;
     const salva = window.localStorage.getItem(CHAVE_VISAO) as Visao | null;
     const valida = (v: Visao | null) => (v && VISOES.some((x) => x.id === v) ? v : null);
-    setVisao(valida(pedida) ?? valida(salva) ?? (celular ? "revisao" : "quadro"));
+    // No celular abre sempre direto na revisao: e a tela de avaliar a qualquer hora.
+    setVisao(valida(pedida) ?? (celular ? "revisao" : valida(salva) ?? "quadro"));
     const ideia = params.get("ideia");
     if (ideia) setAbertaId(ideia);
   }, [celular, visao]);
@@ -85,6 +112,7 @@ export default function PaginaIdeias() {
   }, [aviso]);
 
   const filtradas = useMemo(() => ordenarIdeias(filtrarIdeias(ideias, filtro)), [ideias, filtro]);
+  const paraRevisao = useMemo(() => ordenarIdeias(filtrarIdeias(ideias, { marca: filtro.marca })), [ideias, filtro.marca]);
 
   const contagemLigacoes = useMemo(() => {
     const m = new Map<string, number>();
@@ -147,105 +175,148 @@ export default function PaginaIdeias() {
     (filtro.tema && filtro.tema !== "todos") ||
     (filtro.pilar && filtro.pilar !== "todos") ||
     Boolean(filtro.busca);
+  const qtdFiltros = [
+    filtro.marca && filtro.marca !== "todas",
+    filtro.status && filtro.status !== "todos",
+    filtro.tema && filtro.tema !== "todos",
+    filtro.pilar && filtro.pilar !== "todos",
+    Boolean(filtro.busca),
+  ].filter(Boolean).length;
+
+  const limparFiltro = () => setFiltro({ marca: "todas", status: "todos", tema: "todos", pilar: "todos", busca: "" });
+  // No mapa a barra flutua por cima do desenho (o mapa ocupa a tela toda); nas
+  // outras visoes ela fica numa linha so, e o resto da tela e do conteudo.
+  const flutuante = visao === "mapa" && pronto && ideias.length > 0;
+  // Revisao no celular: a ideia ocupa a tela, sem a barra da pagina (um botao da
+  // propria revisao leva as outras visoes) e so com o filtro de marca.
+  const revisaoCheia = visao === "revisao" && celular === true && pronto && ideias.length > 0;
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
-      {/* Cabecalho: titulo, abas das visoes e nova ideia */}
-      <div className="px-4 pt-3 espacoso:pt-5">
-        <div className="flex items-center gap-3">
-          <h1 className="flex min-w-0 items-center gap-2 text-lg font-bold text-marca-azulEscuro espacoso:text-xl">
-            <Lightbulb size={20} className="shrink-0 text-marca-laranja" aria-hidden />
-            <span className="truncate">Mapa de Ideias</span>
-          </h1>
+    <div ref={raizRef} className="relative flex h-full min-h-0 min-w-0 flex-col">
+      <h1 className="sr-only">Mapa de Ideias</h1>
+      {/* Barra: visoes, filtro (a lupa) e nova ideia */}
+      <div hidden={revisaoCheia} className={flutuante ? "pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-3" : "relative z-30 px-3 pb-2 pt-3"}>
+        <div className="flex items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Visões"
+            className="pointer-events-auto grid min-w-0 flex-1 grid-cols-4 gap-1 rounded-marca bg-white p-1 shadow-card espacoso:inline-grid espacoso:flex-none"
+          >
+            {VISOES.map((v) => {
+              const ativa = visao === v.id;
+              const Icone = v.icone;
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={ativa}
+                  onClick={() => trocarVisao(v.id)}
+                  className={`pressionavel flex min-h-[40px] items-center justify-center gap-1.5 rounded-marca px-1 text-[13px] font-semibold transition-colors espacoso:px-4 espacoso:text-sm ${
+                    ativa ? "bg-marca-azulEscuro text-white" : "text-marca-cinza hover:text-marca-preto"
+                  }`}
+                >
+                  <Icone size={15} className="hidden espacoso:block" aria-hidden />
+                  {v.rotulo}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            ref={botaoFiltroRef}
+            type="button"
+            onClick={() => setFiltrosAbertos((a) => !a)}
+            aria-expanded={filtrosAbertos}
+            aria-label={qtdFiltros > 0 ? `Buscar e filtrar (${qtdFiltros} em uso)` : "Buscar e filtrar"}
+            title="Buscar e filtrar"
+            className={`pressionavel pointer-events-auto relative flex h-12 w-12 shrink-0 items-center justify-center rounded-marca shadow-card transition-colors ${
+              filtrosAbertos || qtdFiltros > 0 ? "bg-marca-azulEscuro text-white" : "bg-white text-marca-azulEscuro hover:bg-marca-branco"
+            }`}
+          >
+            <Search size={18} aria-hidden />
+            {qtdFiltros > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-marca-laranja px-1 text-[11px] font-bold text-white">
+                {qtdFiltros}
+              </span>
+            )}
+          </button>
+
           {esperando > 0 && (
-            <span className="hidden shrink-0 rounded-full bg-marca-laranja/10 px-2.5 py-1 text-xs font-semibold text-marca-laranja espacoso:inline">
+            <span className="pointer-events-auto hidden shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-marca-laranja shadow-card espacoso:inline">
               {esperando} esperando decisão
             </span>
           )}
+
           <button
             type="button"
             onClick={novaIdeiaAgora}
             disabled={!pronto}
-            className="pressionavel ml-auto flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-marca bg-marca-laranja px-3 text-sm font-bold text-white transition hover:brightness-95 disabled:opacity-40"
+            aria-label="Nova ideia"
+            className="pressionavel pointer-events-auto flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-marca bg-marca-laranja px-3.5 text-sm font-bold text-white shadow-card transition hover:brightness-95 disabled:opacity-40 espacoso:ml-auto espacoso:px-4"
           >
-            <Plus size={16} aria-hidden /> <span className="hidden espacoso:inline">Nova ideia</span>
-            <span className="espacoso:hidden">Nova</span>
+            <Plus size={18} aria-hidden /> <span className="hidden espacoso:inline">Nova ideia</span>
           </button>
         </div>
 
-        <div role="tablist" aria-label="Visões" className="mt-3 grid grid-cols-4 gap-1 rounded-marca bg-white p-1 shadow-card espacoso:inline-grid espacoso:w-auto">
-          {VISOES.map((v) => {
-            const ativa = visao === v.id;
-            const Icone = v.icone;
-            return (
-              <button
-                key={v.id}
-                type="button"
-                role="tab"
-                aria-selected={ativa}
-                onClick={() => trocarVisao(v.id)}
-                className={`pressionavel flex min-h-[40px] items-center justify-center gap-1.5 rounded-marca px-2 text-[13px] font-semibold transition-colors espacoso:px-4 espacoso:text-sm ${
-                  ativa ? "bg-marca-azulEscuro text-white" : "text-marca-cinza hover:text-marca-preto"
-                }`}
-              >
-                <Icone size={15} aria-hidden />
-                {v.rotulo}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Filtros (os mesmos para as 4 visoes) */}
-        <div className="sem-barra -mx-4 mt-2.5 flex items-center gap-2 overflow-x-auto px-4 pb-2.5">
-          <div className="relative w-40 shrink-0 espacoso:w-56">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-marca-cinza" aria-hidden />
-            <input
-              type="search"
-              value={filtro.busca ?? ""}
-              onChange={(e) => setFiltro((f) => ({ ...f, busca: e.target.value }))}
-              placeholder="Buscar"
-              aria-label="Buscar ideias"
-              className="w-full rounded-marca border border-marca-cinza/40 bg-white py-2 pl-9 pr-3 text-sm outline-none transition focus-visible:border-marca-laranja focus-visible:ring-2 focus-visible:ring-marca-laranja/40"
-            />
+        {/* Busca e filtros (os mesmos para as 4 visoes), escondidos atras da lupa */}
+        {filtrosAbertos && (
+          <div
+            ref={painelFiltroRef}
+            role="search"
+            className="pointer-events-auto absolute inset-x-3 top-full z-40 mt-2 animate-surgir rounded-marca border border-marca-cinza/20 bg-white p-3 shadow-modal espacoso:left-3 espacoso:right-auto espacoso:w-[440px]"
+          >
+            <div className="relative">
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-marca-cinza" aria-hidden />
+              <input
+                type="search"
+                autoFocus
+                value={filtro.busca ?? ""}
+                onChange={(e) => setFiltro((f) => ({ ...f, busca: e.target.value }))}
+                placeholder="Buscar ideia"
+                aria-label="Buscar ideias"
+                className="w-full rounded-marca border border-marca-cinza/40 bg-white py-2.5 pl-9 pr-3 text-sm outline-none transition focus-visible:border-marca-laranja focus-visible:ring-2 focus-visible:ring-marca-laranja/40"
+              />
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <SeletorOpcao value={filtro.marca ?? "todas"} onChange={(v) => setFiltro((f) => ({ ...f, marca: v }))} opcoes={opcoesMarca} />
+              <SeletorOpcao
+                value={filtro.status ?? "todos"}
+                onChange={(v) => setFiltro((f) => ({ ...f, status: v as StatusIdeia | "todos" }))}
+                opcoes={[{ valor: "todos", rotulo: "Todos os status" }, ...STATUS_IDEIA.map((s) => ({ valor: s, rotulo: ROTULO_STATUS[s] }))]}
+              />
+              <SeletorOpcao
+                value={filtro.tema ?? "todos"}
+                onChange={(v) => setFiltro((f) => ({ ...f, tema: v }))}
+                opcoes={[{ valor: "todos", rotulo: "Todos os temas" }, ...temas.map((t) => ({ valor: t, rotulo: t }))]}
+              />
+              <SeletorOpcao
+                value={filtro.pilar ?? "todos"}
+                onChange={(v) => setFiltro((f) => ({ ...f, pilar: v as PilarIdeia | "todos" }))}
+                opcoes={[{ valor: "todos", rotulo: "Todos os pilares" }, ...PILARES.map((p) => ({ valor: p, rotulo: ROTULO_PILAR[p] }))]}
+              />
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 text-sm">
+              <span className="text-marca-cinza">
+                {filtradas.length} de {ideias.length} ideias
+              </span>
+              {filtroAtivo && (
+                <button type="button" onClick={limparFiltro} className="rounded-marca px-2 py-1.5 font-semibold text-marca-azulClaro hover:underline">
+                  Limpar filtros
+                </button>
+              )}
+            </div>
           </div>
-          <div className="w-48 shrink-0">
-            <SeletorOpcao value={filtro.marca ?? "todas"} onChange={(v) => setFiltro((f) => ({ ...f, marca: v }))} opcoes={opcoesMarca} />
-          </div>
-          <div className="w-48 shrink-0">
-            <SeletorOpcao
-              value={filtro.status ?? "todos"}
-              onChange={(v) => setFiltro((f) => ({ ...f, status: v as StatusIdeia | "todos" }))}
-              opcoes={[{ valor: "todos", rotulo: "Todos os status" }, ...STATUS_IDEIA.map((s) => ({ valor: s, rotulo: ROTULO_STATUS[s] }))]}
-            />
-          </div>
-          <div className="w-48 shrink-0">
-            <SeletorOpcao
-              value={filtro.tema ?? "todos"}
-              onChange={(v) => setFiltro((f) => ({ ...f, tema: v }))}
-              opcoes={[{ valor: "todos", rotulo: "Todos os temas" }, ...temas.map((t) => ({ valor: t, rotulo: t }))]}
-            />
-          </div>
-          <div className="w-48 shrink-0">
-            <SeletorOpcao
-              value={filtro.pilar ?? "todos"}
-              onChange={(v) => setFiltro((f) => ({ ...f, pilar: v as PilarIdeia | "todos" }))}
-              opcoes={[{ valor: "todos", rotulo: "Todos os pilares" }, ...PILARES.map((p) => ({ valor: p, rotulo: ROTULO_PILAR[p] }))]}
-            />
-          </div>
-          {filtroAtivo && (
-            <button
-              type="button"
-              onClick={() => setFiltro({ marca: "todas", status: "todos", tema: "todos", pilar: "todos", busca: "" })}
-              className="shrink-0 rounded-marca px-2 py-2 text-sm font-semibold text-marca-azulClaro"
-            >
-              Limpar
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
-      {(erroCarregar || erroSalvar || aviso) && (
-        <p role="status" className="mx-4 mb-2 rounded-marca bg-marca-vermelho/10 px-3 py-2 text-sm font-semibold text-marca-vermelho">
+      {(erroCarregar || aviso || (erroSalvar && visao !== "revisao")) && (
+        <p
+          role="status"
+          className={`rounded-marca bg-[#FDE7E7] px-3 py-2 text-sm font-semibold text-marca-vermelho ${
+            flutuante ? "absolute inset-x-3 top-[72px] z-20 shadow-card" : "mx-3 mb-2"
+          }`}
+        >
           {erroCarregar
             ? "Não foi possível carregar as ideias. Recarregue a página; nada será gravado até carregar."
             : aviso ?? "Sem conexão: a última mudança ainda não foi salva. Ela será enviada assim que a internet voltar."}
@@ -287,7 +358,8 @@ export default function PaginaIdeias() {
             todas={ideias}
             ligacoes={ligacoes}
             onAbrir={setAbertaId}
-            onMover={(id, pos) => atualizarIdeia(id, { posicao: pos })}
+            onMover={posicionarIdeias}
+            comBarra
             onLigar={(de, para, tipo) => {
               const erro = ligar(de, para, tipo);
               if (erro) setAviso(erro);
@@ -296,17 +368,26 @@ export default function PaginaIdeias() {
           />
         ) : (
           <RevisaoRapida
-            ideias={filtradas}
-            onDecidir={(id, status, motivo) => {
-              const erro = definirStatus(id, status, motivo);
-              if (erro) setAviso(erro);
-              return erro;
-            }}
+            ideias={revisaoCheia ? paraRevisao : filtradas}
+            marcas={marcas}
+            marcaFiltro={filtro.marca ?? "todas"}
+            onMarcaFiltro={(marca) => setFiltro((f) => ({ ...f, marca }))}
+            onDecidir={definirStatus}
+            onDesfazer={desfazerDecisao}
             onComentar={(id, texto) => comentar(id, texto, "nota")}
             onAbrir={setAbertaId}
+            onSair={revisaoCheia ? () => trocarVisao("quadro") : undefined}
+            onVerAprovadas={() => {
+              setFiltro({ marca: filtro.marca ?? "todas", status: "aprovada", tema: "todos", pilar: "todos", busca: "" });
+              trocarVisao(celular ? "lista" : "quadro");
+            }}
+            semConexao={erroSalvar}
+            tudoSalvo={tudoSalvo}
           />
         )}
       </div>
+
+      <PreviaIdeia />
 
       {aberta && (
         <PainelIdeia

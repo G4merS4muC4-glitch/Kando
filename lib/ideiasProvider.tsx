@@ -80,11 +80,16 @@ interface IdeiasStore {
   pronto: boolean;
   erroCarregar: boolean; // nao conseguiu ler: nada e gravado para nao apagar o que existe
   erroSalvar: boolean; // a ultima gravacao falhou (rede); tenta de novo na proxima acao
+  tudoSalvo: boolean; // nada na fila: tudo o que foi feito ja esta no banco
   ideiaPorId: (id: string) => Ideia | undefined;
   criarIdeia: (dados: DadosNovaIdeia) => Ideia | null;
   atualizarIdeia: (id: string, campos: CamposIdeia) => void;
+  /** Grava a posicao de varias ideias no mapa de uma vez (uma gravacao so). */
+  posicionarIdeias: (posicoes: Record<string, { x: number; y: number }>) => void;
   /** Devolve a mensagem de erro (ex.: descartar sem motivo) ou null se deu certo. */
-  definirStatus: (id: string, status: StatusIdeia, motivo?: string) => string | null;
+  definirStatus: (id: string, status: StatusIdeia, motivo?: string, comentarioId?: string) => string | null;
+  /** Desfaz uma decisao recem-tomada: volta o status e tira a linha dela da conversa. */
+  desfazerDecisao: (id: string, statusAntes: StatusIdeia, comentarioId: string) => void;
   comentar: (id: string, texto: string, tipo: ComentarioIdeia["tipo"]) => void;
   editarComentario: (ideiaId: string, comentarioId: string, texto: string) => void;
   ligar: (de: string, para: string, tipo: TipoLigacao, nota?: string) => string | null;
@@ -117,6 +122,7 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
   const [pronto, setPronto] = useState(false);
   const [erroCarregar, setErroCarregar] = useState(false);
   const [erroSalvar, setErroSalvar] = useState(false);
+  const [naFila, setNaFila] = useState(0);
 
   const clienteId = useRef<string>(gerarId());
   const docRef = useRef(doc); // o que esta na tela (base + pendentes)
@@ -191,6 +197,7 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
         }
         if (!gravou) throw new Error("conflito repetido");
         pendentesRef.current.splice(0, lote.length);
+        setNaFila(pendentesRef.current.length);
         setErroSalvar(false);
         mostrar();
       }
@@ -218,6 +225,7 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
     setErroSalvar(false);
     podeGravarRef.current = false;
     pendentesRef.current = [];
+    setNaFila(0);
     baseRef.current = docVazio();
     versaoRef.current = null;
     setDoc(docVazio());
@@ -271,6 +279,7 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
     docRef.current = novo;
     setDoc(novo);
     pendentesRef.current.push(m);
+    setNaFila(pendentesRef.current.length);
     void drenarRef.current();
     return null;
   }, []);
@@ -287,6 +296,18 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
         d.ideias.unshift(clonarIdeia(nova));
       });
       return erro ? null : nova;
+    },
+    [mutar]
+  );
+
+  const posicionarIdeias = useCallback(
+    (posicoes: Record<string, { x: number; y: number }>) => {
+      mutar((d) => {
+        d.ideias.forEach((i) => {
+          const p = posicoes[i.id];
+          if (p) i.posicao = { x: p.x, y: p.y };
+        });
+      });
     },
     [mutar]
   );
@@ -333,13 +354,27 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
   );
 
   const definirStatus = useCallback(
-    (id: string, status: StatusIdeia, motivo?: string): string | null => {
-      const comentarioId = gerarId(); // fixo: reaplicar a mutacao nao duplica a decisao
+    (id: string, status: StatusIdeia, motivo?: string, idDaDecisao?: string): string | null => {
+      const comentarioId = idDaDecisao ?? gerarId(); // fixo: reaplicar a mutacao nao duplica a decisao
       const autorAcao = eu();
       return mutar((d) => {
         const i = d.ideias.find((x) => x.id === id);
         if (!i) throw new Error("Esta ideia não existe mais.");
         mudarStatus(i, status, autorAcao, { motivo, comentarioId });
+      });
+    },
+    [mutar]
+  );
+
+  const desfazerDecisao = useCallback(
+    (id: string, statusAntes: StatusIdeia, comentarioId: string) => {
+      mutar((d) => {
+        const i = d.ideias.find((x) => x.id === id);
+        if (!i) return;
+        i.status = statusAntes;
+        delete i.motivoDescarte;
+        if (comentarioId) i.comentarios = i.comentarios.filter((c) => c.id !== comentarioId);
+        i.atualizadoEm = agora();
       });
     },
     [mutar]
@@ -432,10 +467,13 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
       pronto,
       erroCarregar,
       erroSalvar,
+      tudoSalvo: naFila === 0 && !erroSalvar,
       ideiaPorId: (id: string) => porId.get(id),
       criarIdeia,
       atualizarIdeia,
+      posicionarIdeias,
       definirStatus,
+      desfazerDecisao,
       comentar,
       editarComentario,
       ligar,
@@ -443,7 +481,7 @@ export function IdeiasProvider({ children }: { children: ReactNode }) {
       excluir,
       virarCard,
     };
-  }, [doc, pronto, erroCarregar, erroSalvar, criarIdeia, atualizarIdeia, definirStatus, comentar, editarComentario, ligar, desligar, excluir, virarCard]);
+  }, [doc, pronto, erroCarregar, erroSalvar, naFila, criarIdeia, atualizarIdeia, posicionarIdeias, definirStatus, desfazerDecisao, comentar, editarComentario, ligar, desligar, excluir, virarCard]);
 
   return <IdeiasContext.Provider value={valor}>{children}</IdeiasContext.Provider>;
 }

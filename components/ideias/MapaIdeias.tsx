@@ -6,6 +6,7 @@ import { ROTULO_LIGACAO, TIPOS_LIGACAO } from "@/lib/ideias";
 import type { Ideia, Ligacao, TipoLigacao } from "@/lib/types";
 import SeletorOpcao from "@/components/SeletorOpcao";
 import { useMarcaDaIdeia } from "./comuns";
+import { previaDaIdeia } from "./PreviaIdeia";
 
 interface Vista {
   x: number;
@@ -66,14 +67,17 @@ export default function MapaIdeias({
   onMover,
   onLigar,
   onDesligar,
+  comBarra = false,
 }: {
   ideias: Ideia[]; // as visiveis (filtradas)
   todas: Ideia[]; // todas, para a posicao automatica nao pular ao filtrar
   ligacoes: Ligacao[];
   onAbrir: (id: string) => void;
-  onMover: (id: string, pos: Ponto) => void;
+  /** Recebe a ideia arrastada e, junto, as que ainda estavam na grade automatica. */
+  onMover: (posicoes: Record<string, Ponto>) => void;
   onLigar: (de: string, para: string, tipo: TipoLigacao) => void;
   onDesligar: (a: string, b: string) => void;
+  comBarra?: boolean; // a barra da pagina flutua por cima: os botoes do mapa descem
 }) {
   const marcaDe = useMarcaDaIdeia();
   const svgRef = useRef<SVGSVGElement>(null);
@@ -93,18 +97,15 @@ export default function MapaIdeias({
     setColunas(limitar(Math.floor(largura / PASSO_X), 2, 6));
   }, []);
 
-  // Posicao de cada ideia: a salva, ou uma grade automatica (pela ordem de
-  // criacao no documento, para nao embaralhar quando o filtro muda).
+  // Posicao de cada ideia: a salva, ou uma casa fixa na grade automatica. A casa
+  // vem do indice da ideia na ordem de criacao (e nao de um contador das que
+  // estao sem posicao), para ninguem mudar de lugar quando outra e arrastada
+  // ou quando o filtro muda.
   const posicoes = useMemo(() => {
     const mapa = new Map<string, Ponto>();
     const cols = colunas ?? 5;
-    let livre = 0;
-    [...todas].reverse().forEach((i) => {
-      if (i.posicao) mapa.set(i.id, i.posicao);
-      else {
-        mapa.set(i.id, { x: (livre % cols) * PASSO_X + 90, y: Math.floor(livre / cols) * PASSO_Y + 80 });
-        livre++;
-      }
+    [...todas].reverse().forEach((i, idx) => {
+      mapa.set(i.id, i.posicao ?? { x: (idx % cols) * PASSO_X + 90, y: Math.floor(idx / cols) * PASSO_Y + 80 });
     });
     return mapa;
   }, [todas, colunas]);
@@ -123,7 +124,7 @@ export default function MapaIdeias({
     const minX = Math.min(...pts.map((p) => p.x)) - 90;
     const maxX = Math.max(...pts.map((p) => p.x)) + 90;
     // Folga em cima (botoes do mapa) e embaixo (titulo do no e a barra do celular).
-    const minY = Math.min(...pts.map((p) => p.y)) - 110;
+    const minY = Math.min(...pts.map((p) => p.y)) - (comBarra ? 190 : 110);
     const maxY = Math.max(...pts.map((p) => p.y)) + 130;
     const k = limitar(Math.min(width / (maxX - minX), height / (maxY - minY)), K_MIN, 1.2);
     setVista({ k, x: (width - (maxX + minX) * k) / 2, y: (height - (maxY + minY) * k) / 2 });
@@ -235,7 +236,15 @@ export default function MapaIdeias({
     if (!g) return;
     if (g.tipo === "no") {
       if (g.mexeu && movendo) {
-        onMover(g.id, { x: Math.round(movendo.pos.x), y: Math.round(movendo.pos.y) });
+        // Junto com a arrastada, grava a posicao de quem ainda estava na grade
+        // automatica: o mapa congela do jeito que esta na tela.
+        const gravar: Record<string, Ponto> = {};
+        todas.forEach((i) => {
+          const p = posicoes.get(i.id);
+          if (!i.posicao && p) gravar[i.id] = p;
+        });
+        gravar[g.id] = { x: Math.round(movendo.pos.x), y: Math.round(movendo.pos.y) };
+        onMover(gravar);
         // A posicao nova ja esta no documento (a tela atualiza na hora).
         setMovendo(null);
       } else if (!g.mexeu) tocarNo(g.id);
@@ -339,7 +348,7 @@ export default function MapaIdeias({
             const apagada = i.status === "descartada";
             const ehOrigem = origem === i.id;
             return (
-              <g key={i.id} data-no={i.id} transform={`translate(${p.x} ${p.y})`} opacity={apagada ? 0.4 : 1} className="cursor-pointer">
+              <g key={i.id} data-no={i.id} transform={`translate(${p.x} ${p.y})`} opacity={apagada ? 0.4 : 1} className="cursor-pointer" {...previaDaIdeia(i)}>
                 {ehOrigem && <circle r={r + 8} fill="none" stroke="#FA611E" strokeWidth={3} strokeDasharray="5 5" />}
                 <circle r={r} fill={m.cor} stroke="#ffffff" strokeWidth={3} style={{ filter: "drop-shadow(0 2px 4px rgba(0,41,82,0.25))" }} />
                 {i.status === "aprovada" || i.status === "virou_card" ? (
@@ -356,7 +365,6 @@ export default function MapaIdeias({
                     </tspan>
                   ))}
                 </text>
-                <title>{i.titulo}</title>
               </g>
             );
           })}
@@ -370,7 +378,7 @@ export default function MapaIdeias({
       )}
 
       {/* Barra do mapa: ligar e zoom */}
-      <div className="absolute left-3 top-3 flex flex-wrap items-center gap-2">
+      <div className={`absolute left-3 flex flex-wrap items-center gap-2 ${comBarra ? "top-[76px]" : "top-3"}`}>
         <button
           type="button"
           onClick={() => {
@@ -395,7 +403,7 @@ export default function MapaIdeias({
           </div>
         )}
       </div>
-      <div className="absolute right-3 top-3 flex flex-col overflow-hidden rounded-marca bg-white shadow-card">
+      <div className={`absolute right-3 flex flex-col overflow-hidden rounded-marca bg-white shadow-card ${comBarra ? "top-[76px]" : "top-3"}`}>
         <button type="button" onClick={() => zoomEm(1.25)} aria-label="Aproximar" className="p-2.5 text-marca-azulEscuro transition hover:bg-marca-branco">
           <Plus size={18} aria-hidden />
         </button>

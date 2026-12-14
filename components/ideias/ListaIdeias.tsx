@@ -7,6 +7,7 @@ import type { Ideia, NotaIdeia, NotasIdeia, StatusIdeia } from "@/lib/types";
 import { formatarData } from "@/lib/util";
 import SeletorOpcao from "@/components/SeletorOpcao";
 import { Estrelas, SeloIA, resumoJanela, useMarcaDaIdeia } from "./comuns";
+import { previaDaIdeia } from "./PreviaIdeia";
 
 type Chave = "padrao" | "forca" | "urgencia" | "esforco" | "democratico" | "data" | "janela";
 
@@ -165,7 +166,7 @@ export default function ListaIdeias({
               return (
                 <tr key={i.id} className="border-t border-marca-cinza/15 transition-colors hover:bg-marca-branco/60">
                   <td className="max-w-[340px] px-3 py-2">
-                    <button type="button" onClick={() => onAbrir(i.id)} className="group flex w-full items-start gap-2.5 text-left">
+                    <button type="button" onClick={() => onAbrir(i.id)} className="group flex w-full items-start gap-2.5 text-left" {...previaDaIdeia(i)}>
                       <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: marca.cor }} title={marca.nome} />
                       <span className="min-w-0">
                         <span className="block font-semibold leading-snug text-marca-preto group-hover:text-marca-laranja">
