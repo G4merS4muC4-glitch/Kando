@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { BoardProvider } from "@/lib/store";
 import { ApontamentosProvider } from "@/lib/apontamentosProvider";
 import { ContagensProvider } from "@/lib/contagensProvider";
+import { IdeiasProvider } from "@/lib/ideiasProvider";
 import { OrgProvider, useOrg } from "@/lib/orgProvider";
 import Topo from "./Topo";
 import BarraNavInferior, { indiceDaAba } from "./BarraNavInferior";
@@ -71,6 +72,7 @@ function ShellComOrg({ children }: { children: ReactNode }) {
       <BoardProvider>
         <ApontamentosProvider>
           <ContagensProvider>
+           <IdeiasProvider>
             <AvisoErroCarregar />
             <div className="flex h-dvh flex-col bg-marca-branco">
               <Topo />
@@ -88,6 +90,7 @@ function ShellComOrg({ children }: { children: ReactNode }) {
               <CartaoContagemFlutuante />
               <CentralNotificacoes />
             </div>
+           </IdeiasProvider>
           </ContagensProvider>
         </ApontamentosProvider>
       </BoardProvider>

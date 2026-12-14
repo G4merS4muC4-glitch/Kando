@@ -103,6 +103,7 @@ export interface CardConteudo {
   externo?: boolean; // veio de uma sugestao externa
   sugeridoPor?: string; // nome/e-mail de quem sugeriu
   referenciaUrl?: string; // link da referencia onde a pessoa viu a ideia
+  ideiaId?: string; // ideia do Mapa de Ideias que deu origem ao card ("veio da ideia X")
   postadoEm?: string; // ISO datetime de quando foi marcado como postado
   projeto?: ProjetoDados; // fluxo de producao (apenas quando tipo === "projeto")
   cardsVinculados?: string[]; // ids dos conteudos cobertos (apenas quando tipo === "servico")
@@ -239,6 +240,84 @@ export interface Contagem {
 /** Documento compartilhado das contagens (linha propria na tabela boards). */
 export interface ContagensDoc {
   contagens: Contagem[];
+}
+
+// ----- Mapa de Ideias (banco de ideias de conteudo) -----
+
+/** Situacao de uma ideia no funil (as colunas do quadro de ideias). */
+export type StatusIdeia = "nova" | "em_analise" | "aprovada" | "descartada" | "virou_card";
+
+/** Pilar editorial da ideia (o tipo de valor que ela entrega). */
+export type PilarIdeia = "utilitario" | "bastidor" | "noticia" | "data" | "produto" | "humor";
+
+/** De onde a ideia veio. */
+export type OrigemIdeia = "ia" | "samuel" | "concorrente" | "noticia" | "sugestao";
+
+export type NotaIdeia = 1 | 2 | 3 | 4 | 5;
+
+/** As 4 notas de avaliacao (1 a 5). Em `esforco`, 5 = da muito trabalho. */
+export interface NotasIdeia {
+  forca: NotaIdeia;
+  democratico: NotaIdeia;
+  esforco: NotaIdeia;
+  urgencia: NotaIdeia;
+}
+
+/** Comentario na linha do tempo da ideia. So acrescenta: o historico nao e apagado. */
+export interface ComentarioIdeia {
+  id: string;
+  autor: string;
+  ia?: boolean; // veio do MCP (selo "IA")
+  tipo: "nota" | "critica" | "sugestao" | "decisao";
+  texto: string;
+  em: string; // ISO datetime
+  editadoEm?: string; // ISO datetime (o autor corrigiu o proprio comentario)
+}
+
+/** Ligacao entre duas ideias (linha no mapa). */
+export type TipoLigacao = "combina" | "sequencia" | "substitui" | "duplicada";
+
+export interface Ligacao {
+  id: string;
+  de: string; // id da ideia
+  para: string; // id da ideia
+  tipo: TipoLigacao;
+  nota?: string;
+}
+
+/**
+ * Ideia de conteudo: a IA mapeia, nota e critica; o humano aprova ou descarta.
+ * A aprovada vira card no quadro (cardId), sem duplicar.
+ */
+export interface Ideia {
+  id: string;
+  titulo: string; // o gancho, como sairia na capa
+  marca: Marca | "ambas"; // id da MarcaOrg ou "ambas"
+  formatos: TipoConteudo[]; // carrossel, reels, stories, post...
+  tema?: string; // ex.: "WhatsApp", "Backup", "IA", "Datas"
+  pilar?: PilarIdeia;
+  status: StatusIdeia;
+  resumo: string; // 2-4 linhas: o que e e o que o seguidor ganha
+  fontes: { titulo: string; url: string }[];
+  notas: NotasIdeia;
+  testeSeguidor?: string; // "o dono ganha algo concreto?" em 1 frase
+  comentarios: ComentarioIdeia[];
+  motivoDescarte?: string; // obrigatorio ao descartar (vira veto para a IA)
+  janela?: { de?: string; ate?: string }; // quando faz sentido (yyyy-mm-dd)
+  cardId?: string; // preenchido quando vira card
+  origem?: OrigemIdeia;
+  referenciaUrl?: string; // post do concorrente que inspirou
+  posicao?: { x: number; y: number }; // posicao no mapa visual
+  criadoPor: string;
+  criadoEm: string; // ISO datetime
+  atualizadoEm: string; // ISO datetime
+}
+
+/** Documento compartilhado das ideias (linha propria `ideias:<org>` na tabela boards). */
+export interface IdeiasDoc {
+  ideias: Ideia[];
+  ligacoes: Ligacao[];
+  temas: string[];
 }
 
 /** Filtros aplicados sobre os cards visiveis dentro de uma campanha. */

@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, LayoutGrid, CalendarDays, Timer, Users } from "lucide-react";
+import { LayoutDashboard, LayoutGrid, CalendarDays, Lightbulb, Timer, Users } from "lucide-react";
 import { useBoard } from "@/lib/store";
 import { useOrg } from "@/lib/orgProvider";
 import { supabaseConfigurado } from "@/lib/supabase/client";
 import { useUltimaCampanha } from "@/lib/ultimaCampanha";
+import { useIdeias } from "@/lib/ideiasProvider";
 import BotaoSair from "./BotaoSair";
 import IndicadorTimerTopo from "./apontamentos/IndicadorTimerTopo";
 import SeletorOrg from "./org/SeletorOrg";
@@ -25,6 +26,10 @@ export default function Topo() {
   const noCampanhas = caminho?.startsWith("/campanhas");
   const noCalendario = caminho?.startsWith("/calendario");
   const noHoras = caminho?.startsWith("/horas");
+  const noIdeias = caminho?.startsWith("/ideias");
+  // Ideias esperando decisao (novas ou em analise): o numero no atalho do celular.
+  const { ideias } = useIdeias();
+  const ideiasEsperando = ideias.filter((i) => i.status === "nova" || i.status === "em_analise").length;
   const noEquipe = caminho?.startsWith("/equipe");
   // So o dono, e so no modo online (com login), gerencia a equipe.
   const mostrarEquipe = orgAtiva?.papel === "dono" && supabaseConfigurado();
@@ -79,6 +84,23 @@ export default function Topo() {
           <div className="hidden espacoso:block">
             <IndicadorTimerTopo />
           </div>
+          {/* Celular: a barra de baixo ja esta cheia (4 abas e o timer), entao o
+              Mapa de Ideias entra por aqui, com quantas ideias esperam decisao. */}
+          <Link
+            href="/ideias"
+            aria-label={ideiasEsperando > 0 ? `Mapa de Ideias: ${ideiasEsperando} esperando decisão` : "Mapa de Ideias"}
+            aria-current={noIdeias ? "page" : undefined}
+            className={`pressionavel relative flex h-10 w-10 items-center justify-center rounded-marca transition-colors espacoso:hidden ${
+              noIdeias ? "bg-marca-laranja text-white" : "text-white/85 hover:bg-white/10"
+            }`}
+          >
+            <Lightbulb size={20} aria-hidden />
+            {ideiasEsperando > 0 && !noIdeias && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-marca-laranja px-1 text-[10px] font-bold leading-none text-white ring-2 ring-marca-azulEscuro">
+                {ideiasEsperando > 9 ? "9+" : ideiasEsperando}
+              </span>
+            )}
+          </Link>
           <div className="espacoso:hidden">
             <SinoLembretes />
           </div>
@@ -95,6 +117,9 @@ export default function Topo() {
               icone={<CalendarDays size={16} aria-hidden />}
             >
               Calendário
+            </LinkNav>
+            <LinkNav href="/ideias" ativo={!!noIdeias} icone={<Lightbulb size={16} aria-hidden />}>
+              Ideias
             </LinkNav>
             {/* Metricas em stand-by: aba removida do menu ate integrar a IA.
                 O codigo (/metricas) continua intacto; e so readicionar o LinkNav

@@ -39,7 +39,9 @@ import {
   TIPOS_ORDEM,
   campanhaArquivada,
 } from "@/lib/config";
+import Link from "next/link";
 import { useBoard } from "@/lib/store";
+import { useIdeias } from "@/lib/ideiasProvider";
 import { useOrg } from "@/lib/orgProvider";
 import { useApontamentos } from "@/lib/apontamentosProvider";
 import { formatarDuracao } from "@/lib/apontamentos";
@@ -94,6 +96,7 @@ export default function ModalCard({
     marcarPostado,
     reabrirCard,
   } = useBoard();
+  const { ideiaPorId } = useIdeias();
   const { iniciarTimer, totalMsDoCard, timerAtivo, registrosDoCard } = useApontamentos();
   const { orgId } = useOrg();
   // Canal ao vivo do teleprompter: recebe na hora o que o visitante digita no
@@ -653,6 +656,17 @@ export default function ModalCard({
                 <Link2 size={13} aria-hidden /> ver referência
               </a>
             )}
+          </div>
+        )}
+
+        {/* Card que nasceu no Mapa de Ideias: de qual ideia veio */}
+        {card.ideiaId && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-marca-cinza/30 bg-marca-laranja/[0.06] px-5 py-2 text-xs">
+            <Lightbulb size={14} className="text-marca-laranja" aria-hidden />
+            <span className="text-marca-cinza">Veio da ideia</span>
+            <Link href={`/ideias?ideia=${card.ideiaId}`} className="min-w-0 truncate font-semibold text-marca-azulClaro hover:underline">
+              {ideiaPorId(card.ideiaId)?.titulo ?? "abrir no Mapa de Ideias"}
+            </Link>
           </div>
         )}
 

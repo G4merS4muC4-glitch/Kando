@@ -3,6 +3,7 @@
  *
  * - Quadro: linha `principal:<org>` da tabela boards (campanhas, cards, etapas).
  * - Horas: linha `apontamentos:<org>` (registros) e a minha linha em timers_ativos.
+ * - Ideias: linha `ideias:<org>` (ideias, ligacoes e temas do Mapa de Ideias).
  *
  * Toda escrita e "le, altera, grava se ninguem mexeu": grava com a versao lida
  * (atualizado_em); se o app salvou no meio, rele e aplica de novo. Assim o MCP
@@ -17,10 +18,12 @@ import type {
   CardConteudo,
   Checkpoint,
   EtapaOrg,
+  IdeiasDoc,
   RegistroTempo,
   TimerAtivo,
   TimerParado,
 } from "../lib/types.ts";
+import { docVazio, normalizarIdeiasDoc } from "../lib/ideias.ts";
 import { armazenamentoDeSessao, lerConfig, type ConfigKando } from "./config.ts";
 
 // Mesmas etapas padrao do app (lib/config.ts), para quadros sem etapas proprias.
@@ -302,6 +305,20 @@ export class Kando {
     return this.alterarDoc<ApontamentosDoc, R>(`apontamentos:${orgId}`, orgId, () => ({ registros: [] }), (doc) => {
       if (!Array.isArray(doc.registros)) doc.registros = [];
       return mutar(doc.registros);
+    });
+  }
+
+  // ----- Mapa de Ideias (linha propria, para nao inchar o quadro principal) -----
+
+  async lerIdeias(orgId: string): Promise<IdeiasDoc> {
+    const { dados } = await this.lerDoc<IdeiasDoc>(`ideias:${orgId}`);
+    return normalizarIdeiasDoc(dados);
+  }
+
+  alterarIdeias<R>(orgId: string, mutar: (doc: IdeiasDoc) => R): Promise<R> {
+    return this.alterarDoc<IdeiasDoc, R>(`ideias:${orgId}`, orgId, docVazio, (doc) => {
+      Object.assign(doc, normalizarIdeiasDoc(doc));
+      return mutar(doc);
     });
   }
 

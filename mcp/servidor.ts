@@ -1,6 +1,6 @@
 /**
  * Servidor MCP do Kando (stdio): o Claude (Claude Code) e o Hermes consultam e
- * alteram campanhas, cards e horas do Kando, com o login do usuario.
+ * alteram campanhas, cards, horas e o Mapa de Ideias do Kando, com o login do usuario.
  *
  *   node mcp/servidor.ts --perfil claude-code
  *
@@ -11,7 +11,57 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import type { Board, Campanha, CardConteudo, Prioridade, ProjetoDados, RegistroTempo, TipoConteudo } from "../lib/types.ts";
+import type {
+  Board,
+  Campanha,
+  CardConteudo,
+  ComentarioIdeia,
+  Ideia,
+  IdeiasDoc,
+  NotasIdeia,
+  OrigemIdeia,
+  PilarIdeia,
+  Prioridade,
+  ProjetoDados,
+  RegistroTempo,
+  StatusIdeia,
+  TipoConteudo,
+  TipoLigacao,
+} from "../lib/types.ts";
+import {
+  CHAVES_NOTA,
+  FORMATOS_IDEIA,
+  MARCA_AMBAS,
+  ORIGENS,
+  PILARES,
+  ROTULO_LIGACAO,
+  ROTULO_PILAR,
+  ROTULO_STATUS,
+  STATUS_IDEIA,
+  TIPOS_COMENTARIO,
+  TIPOS_LIGACAO,
+  cardDaIdeia,
+  cardExistenteDaIdeia,
+  campanhaPadraoDaIdeia,
+  comentar,
+  desligar,
+  diasAteFimDaJanela,
+  excluirIdeia,
+  filtrarIdeias,
+  ligacoesDaIdeia,
+  ligar,
+  limparJanela,
+  mudarStatus,
+  notaValida,
+  novaIdeia,
+  ordenarIdeias,
+  pontuacao,
+  registrarTema,
+  sugerirCombinacoes,
+  vetos,
+  vincularCard,
+  type AutorAcao,
+} from "../lib/ideias.ts";
 import {
   Kando,
   acharEtapa,
@@ -155,6 +205,8 @@ const servidor = new McpServer(
     instructions:
       "Kando é o painel de conteúdo de redes sociais (Brusoft/EvoTalks): campanhas com quadro de etapas " +
       "(Ideias → ... → Publicado), cards de conteúdo (reels, posts, carrosséis, projetos) e horas apontadas. " +
+      "O Mapa de Ideias é o banco de ideias: a IA cria, avalia, critica e liga ideias; a pessoa aprova ou descarta no app; " +
+      "a aprovada vira card com ideia_para_card. Antes de propor ideias, consulte vetos (temas descartados não se repropõem). " +
       "Datas em AAAA-MM-DD e horários HH:MM (horário de Brasília). Para editar, ache o card com listar_cards " +
       "(ou passe o título exato). Tudo o que for gravado aparece na hora no app de quem estiver com ele aberto.",
   }
@@ -730,6 +782,559 @@ servidor.registerTool(
     return reg
       ? `Timer parado: ${formatarDuracao(duracaoMs(reg))} em ${tituloDoCardId(b, atual.cardId)} (${horaLocal(reg.inicio)}–${horaLocal(reg.fim)}).`
       : "Timer parado (curto demais para virar registro).";
+  })
+);
+
+// ===== Mapa de Ideias =====
+// Banco de ideias de conteudo: a IA mapeia, nota e critica; a pessoa aprova ou
+// descarta no app. As regras (descartar com motivo, nao ressuscitar descartada,
+// nao duplicar card) moram em lib/ideias.ts, as mesmas que a tela usa.
+
+const STATUS_EDITAVEIS = ["nova", "em_analise", "aprovada", "descartada"] as const;
+const zNota = z.number().int().min(1).max(5);
+const zFontes = z.array(z.object({ titulo: z.string().optional(), url: z.string().min(1) }));
+const zNotas = z
+  .object({ forca: zNota.optional(), democratico: zNota.optional(), esforco: zNota.optional(), urgencia: zNota.optional() })
+  .describe("Notas de 1 a 5. Em esforco, 5 = dá muito trabalho.");
+const zIdeiaRef = z.string().describe("Id ou título da ideia");
+const zDataOuVazio = z.union([zData, z.literal("")]);
+
+const IA: AutorAcao = { nome: perfil === "hermes" ? "Hermes" : "Claude", ia: true };
+
+function acharIdeia(doc: IdeiasDoc, ref: string): Ideia {
+  const porId = doc.ideias.find((i) => i.id === ref);
+  if (porId) return porId;
+  const n = normalizar(ref);
+  const exatas = doc.ideias.filter((i) => normalizar(i.titulo) === n);
+  if (exatas.length === 1) return exatas[0];
+  const parc = exatas.length > 1 ? exatas : doc.ideias.filter((i) => normalizar(i.titulo).includes(n));
+  if (parc.length === 1) return parc[0];
+  if (parc.length > 1) {
+    throw new Error(
+      `"${ref}" combina com ${parc.length} ideias. Use o id:\n` +
+        parc.slice(0, 8).map((i) => `- ${i.titulo} (id: ${i.id})`).join("\n")
+    );
+  }
+  throw new Error(`Ideia "${ref}" não encontrada. Use listar_ideias para achar o id.`);
+}
+
+/** Id da marca a partir do id ou do nome ("ambas" vale para as duas). */
+function acharMarcaId(b: Board, ref: string): string {
+  const n = normalizar(ref);
+  if (n === "ambas" || n === "as duas") return MARCA_AMBAS;
+  const marcas = [
+    ...(b.marcas ?? []).map((m) => ({ id: m.id, nome: m.nome })),
+    ...Object.entries(MARCAS_FIXAS).map(([id, nome]) => ({ id, nome })),
+  ];
+  const achada = marcas.find((m) => m.id === ref) ?? marcas.find((m) => normalizar(m.nome) === n) ?? marcas.find((m) => normalizar(m.nome).includes(n));
+  if (!achada) throw new Error(`Marca "${ref}" não encontrada. Marcas: ${[...new Set(marcas.map((m) => m.nome))].join(", ")} (ou "ambas").`);
+  return achada.id;
+}
+
+const nomeMarcaIdeia = (b: Board, id: string) => (id === MARCA_AMBAS ? "Ambas" : id ? nomeMarca(b, id) : "Sem marca");
+const estrelas = (i: Ideia) => `força ${i.notas.forca} · democrático ${i.notas.democratico} · esforço ${i.notas.esforco} · urgência ${i.notas.urgencia}`;
+
+function textoJanela(i: Ideia): string {
+  if (!i.janela?.de && !i.janela?.ate) return "";
+  const dias = diasAteFimDaJanela(i);
+  const resta = dias === null ? "" : dias < 0 ? " (JÁ PASSOU)" : dias === 0 ? " (acaba hoje)" : ` (faltam ${dias} dia${dias === 1 ? "" : "s"})`;
+  return `janela ${i.janela.de ? dataBr(i.janela.de) : "…"} a ${i.janela.ate ? dataBr(i.janela.ate) : "…"}${resta}`;
+}
+
+function linhaIdeia(b: Board, i: Ideia): string {
+  const partes = [
+    `[${ROTULO_STATUS[i.status]}] ${i.titulo || "Sem título"}`,
+    nomeMarcaIdeia(b, i.marca),
+    i.formatos.map((f) => ROTULO_TIPO[f] ?? f).join("/"),
+    i.tema ? `tema ${i.tema}` : "",
+    i.pilar ? ROTULO_PILAR[i.pilar] : "",
+    `força ${i.notas.forca} · urgência ${i.notas.urgencia}`,
+    textoJanela(i),
+  ].filter(Boolean);
+  return `- ${partes.join(" · ")} · id: ${i.id}`;
+}
+
+async function contextoIdeias(organizacao?: string) {
+  const k = kando();
+  const org = await k.organizacao(organizacao);
+  const [b, doc] = await Promise.all([k.lerBoard(org.id), k.lerIdeias(org.id)]);
+  return { k, org, b, doc };
+}
+
+servidor.registerTool(
+  "listar_ideias",
+  {
+    title: "Listar ideias",
+    description:
+      "Lista as ideias do Mapa de Ideias (banco de ideias de conteúdo), na ordem padrão: urgência (janela perto do fim) e depois força. " +
+      "Sem informar status, mostra todas menos as descartadas (para essas use vetos).",
+    inputSchema: {
+      organizacao: zOrg,
+      marca: z.string().optional().describe('Nome ou id da marca, ou "ambas"'),
+      status: z.enum(STATUS_IDEIA).optional(),
+      tema: z.string().optional(),
+      pilar: z.enum(PILARES).optional(),
+      busca: z.string().optional().describe("Texto no título, resumo ou tema"),
+      notaMinima: zNota.optional().describe("Nota de força mínima"),
+      limite: z.number().int().min(1).max(200).optional().describe("Máximo de ideias (padrão 50)"),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  seguro(async (a: {
+    organizacao?: string; marca?: string; status?: StatusIdeia; tema?: string; pilar?: PilarIdeia;
+    busca?: string; notaMinima?: number; limite?: number;
+  }) => {
+    const { b, doc, k } = await contextoIdeias(a.organizacao);
+    const base = a.status ? doc.ideias : doc.ideias.filter((i) => i.status !== "descartada");
+    const lista = ordenarIdeias(
+      filtrarIdeias(base, {
+        marca: a.marca ? acharMarcaId(b, a.marca) : undefined,
+        status: a.status,
+        tema: a.tema,
+        pilar: a.pilar,
+        busca: a.busca,
+        notaMinima: a.notaMinima,
+      })
+    );
+    if (lista.length === 0) return "Nenhuma ideia com esses filtros.";
+    const limite = a.limite ?? 50;
+    return [
+      `${lista.length} ideia(s)${lista.length > limite ? `, mostrando ${limite}` : ""}:`,
+      ...lista.slice(0, limite).map((i) => linhaIdeia(b, i)),
+      `Abrir: ${k.link("/ideias")}`,
+    ].join("\n");
+  })
+);
+
+servidor.registerTool(
+  "ver_ideia",
+  {
+    title: "Ver ideia",
+    description: "Mostra tudo de uma ideia: resumo, notas, teste do seguidor, fontes, janela, comentários, ligações e o card (se virou card).",
+    inputSchema: { ideia: zIdeiaRef, organizacao: zOrg },
+    annotations: { readOnlyHint: true },
+  },
+  seguro(async ({ ideia, organizacao }: { ideia: string; organizacao?: string }) => {
+    const { b, doc, k } = await contextoIdeias(organizacao);
+    const i = acharIdeia(doc, ideia);
+    const card = cardExistenteDaIdeia(b, i);
+    const ligs = ligacoesDaIdeia(doc, i.id).map((l) => {
+      const outra = doc.ideias.find((x) => x.id === (l.de === i.id ? l.para : l.de));
+      const sentido = l.de === i.id ? ROTULO_LIGACAO[l.tipo] : `${ROTULO_LIGACAO[l.tipo]} (vinda de)`;
+      return `- ${sentido}: ${outra?.titulo ?? "?"}${l.nota ? ` · "${l.nota}"` : ""} · id: ${outra?.id}`;
+    });
+    const coment = i.comentarios.map(
+      (c) => `- ${dataBr(diaLocal(c.em))} ${horaLocal(c.em)} · ${c.autor}${c.ia ? " (IA)" : ""} · ${c.tipo}: ${c.texto}`
+    );
+    return [
+      `# ${i.titulo || "Sem título"}`,
+      linhaIdeia(b, i),
+      `Notas: ${estrelas(i)}${i.origem ? ` · Origem: ${i.origem}` : ""} · Criada por ${i.criadoPor} em ${dataBr(diaLocal(i.criadoEm))}`,
+      i.motivoDescarte ? `Motivo do descarte: ${i.motivoDescarte}` : "",
+      card ? `Card: ${card.titulo} · ${etapasDe(b).find((e) => e.id === card.etapa)?.titulo ?? card.etapa} · id: ${card.id}` : "",
+      i.resumo ? `\n## Resumo\n${i.resumo}` : "",
+      i.testeSeguidor ? `\n## Teste do seguidor\n${i.testeSeguidor}` : "",
+      i.fontes.length ? `\n## Fontes\n${i.fontes.map((f) => `- ${f.titulo}: ${f.url}`).join("\n")}` : "",
+      i.referenciaUrl ? `\nReferência: ${i.referenciaUrl}` : "",
+      ligs.length ? `\n## Ligações\n${ligs.join("\n")}` : "",
+      coment.length ? `\n## Comentários\n${coment.join("\n")}` : "",
+      `\nAbrir: ${k.link(`/ideias?ideia=${i.id}`)}`,
+    ].filter(Boolean).join("\n");
+  })
+);
+
+const zCamposIdeia = {
+  marca: z.string().optional().describe('Nome ou id da marca, ou "ambas"'),
+  formatos: z.array(z.enum(FORMATOS_IDEIA)).optional().describe("Formatos possíveis; o primeiro vira o tipo do card"),
+  tema: z.string().optional().describe('Ex.: "WhatsApp", "Backup", "IA", "Datas"'),
+  pilar: z.enum(PILARES).optional(),
+  resumo: z.string().optional().describe("2 a 4 linhas: o que é e o que o seguidor ganha"),
+  fontes: zFontes.optional(),
+  notas: zNotas.optional(),
+  testeSeguidor: z.string().optional().describe('"O dono ganha algo concreto?" em 1 frase'),
+  janelaDe: zData.optional().describe("Início da janela em que a ideia faz sentido"),
+  janelaAte: zData.optional().describe("Fim da janela"),
+  origem: z.enum(ORIGENS).optional().describe("Padrão: ia"),
+  referenciaUrl: z.string().optional().describe("Post do concorrente que inspirou"),
+};
+
+type CamposIdeia = {
+  marca?: string; formatos?: TipoConteudo[]; tema?: string; pilar?: PilarIdeia | ""; resumo?: string;
+  fontes?: { titulo?: string; url: string }[]; notas?: Partial<Record<keyof NotasIdeia, number>>; testeSeguidor?: string;
+  janelaDe?: string; janelaAte?: string; origem?: OrigemIdeia | ""; referenciaUrl?: string;
+};
+
+const fontesLimpas = (f?: { titulo?: string; url: string }[]) =>
+  (f ?? []).filter((x) => x.url.trim()).map((x) => ({ titulo: x.titulo?.trim() || x.url.trim(), url: x.url.trim() }));
+
+servidor.registerTool(
+  "criar_ideias",
+  {
+    title: "Criar ideias",
+    description:
+      "Cria uma ou várias ideias (status Nova) no Mapa de Ideias. Antes de propor, consulte vetos: título igual ao de uma ideia descartada é recusado, " +
+      "e título igual ao de uma ideia que já existe é pulado. O título é o gancho, como sairia na capa.",
+    inputSchema: {
+      organizacao: zOrg,
+      ideias: z.array(z.object({ titulo: z.string().min(1), ...zCamposIdeia })).min(1).max(40),
+    },
+  },
+  seguro(async (a: { organizacao?: string; ideias: ({ titulo: string } & CamposIdeia)[] }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    const b = await k.lerBoard(org.id);
+    // Resolve as marcas antes de gravar: nome errado falha sem criar nada pela metade.
+    const prontas = a.ideias.map((d) => ({ d, marca: d.marca ? acharMarcaId(b, d.marca) : "" }));
+    const r = await k.alterarIdeias(org.id, (doc) => {
+      const criadas: Ideia[] = [];
+      const puladas: string[] = [];
+      for (const { d, marca } of prontas) {
+        const n = normalizar(d.titulo);
+        const igual = doc.ideias.find((i) => normalizar(i.titulo) === n);
+        if (igual) {
+          puladas.push(
+            igual.status === "descartada"
+              ? `- "${d.titulo}": VETADA (descartada: ${igual.motivoDescarte ?? "sem motivo"})`
+              : `- "${d.titulo}": já existe (${ROTULO_STATUS[igual.status]}, id: ${igual.id})`
+          );
+          continue;
+        }
+        const nova = novaIdeia(
+          {
+            titulo: d.titulo,
+            marca,
+            formatos: d.formatos,
+            tema: d.tema,
+            pilar: d.pilar || undefined,
+            resumo: d.resumo,
+            fontes: fontesLimpas(d.fontes),
+            notas: d.notas,
+            testeSeguidor: d.testeSeguidor,
+            janela: { de: d.janelaDe, ate: d.janelaAte },
+            origem: d.origem || "ia",
+            referenciaUrl: d.referenciaUrl,
+          },
+          IA.nome
+        );
+        registrarTema(doc, nova.tema);
+        doc.ideias.unshift(nova);
+        criadas.push(nova);
+      }
+      return { criadas, puladas };
+    });
+    return [
+      `${r.criadas.length} ideia(s) criada(s):`,
+      ...r.criadas.map((i) => linhaIdeia(b, i)),
+      r.puladas.length ? `\nNão criadas (${r.puladas.length}):\n${r.puladas.join("\n")}` : "",
+      `Abrir: ${k.link("/ideias")}`,
+    ].filter(Boolean).join("\n");
+  })
+);
+
+servidor.registerTool(
+  "editar_ideia",
+  {
+    title: "Editar ideia",
+    description:
+      'Altera campos de uma ideia (só os informados). Texto vazio ("") limpa um campo opcional (tema, pilar, testeSeguidor, janelaDe, janelaAte, origem, referenciaUrl). ' +
+      "fontes substitui a lista inteira; notas aceita só as que mudam. Para mudar o status use mudar_status_ideia.",
+    inputSchema: {
+      ideia: zIdeiaRef,
+      organizacao: zOrg,
+      titulo: z.string().min(1).optional(),
+      ...zCamposIdeia,
+      pilar: z.enum([...PILARES, ""]).optional(),
+      origem: z.enum([...ORIGENS, ""]).optional(),
+      janelaDe: zDataOuVazio.optional(),
+      janelaAte: zDataOuVazio.optional(),
+      posicaoX: z.number().optional().describe("Posição no mapa visual"),
+      posicaoY: z.number().optional(),
+    },
+  },
+  seguro(async (a: { ideia: string; organizacao?: string; titulo?: string; posicaoX?: number; posicaoY?: number } & CamposIdeia) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    const b = await k.lerBoard(org.id);
+    const marca = a.marca !== undefined ? (a.marca ? acharMarcaId(b, a.marca) : "") : undefined;
+    const { ideia, mudou } = await k.alterarIdeias(org.id, (doc) => {
+      const i = acharIdeia(doc, a.ideia);
+      const mudou: string[] = [];
+      if (a.titulo !== undefined) { i.titulo = a.titulo.trim(); mudou.push("titulo"); }
+      if (marca !== undefined) { i.marca = marca; mudou.push("marca"); }
+      if (a.formatos) { i.formatos = a.formatos; mudou.push("formatos"); }
+      if (a.resumo !== undefined) { i.resumo = a.resumo.trim(); mudou.push("resumo"); }
+      if (a.fontes) { i.fontes = fontesLimpas(a.fontes); mudou.push("fontes"); }
+      if (a.notas) {
+        for (const chave of CHAVES_NOTA) if (a.notas[chave] !== undefined) i.notas[chave] = notaValida(a.notas[chave]);
+        mudou.push("notas");
+      }
+      // Opcionais: "" limpa.
+      if (a.tema !== undefined) { if (a.tema.trim()) { i.tema = a.tema.trim(); registrarTema(doc, i.tema); } else delete i.tema; mudou.push("tema"); }
+      if (a.pilar !== undefined) { if (a.pilar) i.pilar = a.pilar; else delete i.pilar; mudou.push("pilar"); }
+      if (a.origem !== undefined) { if (a.origem) i.origem = a.origem; else delete i.origem; mudou.push("origem"); }
+      if (a.testeSeguidor !== undefined) { if (a.testeSeguidor.trim()) i.testeSeguidor = a.testeSeguidor.trim(); else delete i.testeSeguidor; mudou.push("testeSeguidor"); }
+      if (a.referenciaUrl !== undefined) { if (a.referenciaUrl.trim()) i.referenciaUrl = a.referenciaUrl.trim(); else delete i.referenciaUrl; mudou.push("referenciaUrl"); }
+      if (a.janelaDe !== undefined || a.janelaAte !== undefined) {
+        const janela = limparJanela({
+          de: a.janelaDe !== undefined ? a.janelaDe : i.janela?.de,
+          ate: a.janelaAte !== undefined ? a.janelaAte : i.janela?.ate,
+        });
+        if (janela) i.janela = janela; else delete i.janela;
+        mudou.push("janela");
+      }
+      if (a.posicaoX !== undefined || a.posicaoY !== undefined) {
+        i.posicao = { x: a.posicaoX ?? i.posicao?.x ?? 0, y: a.posicaoY ?? i.posicao?.y ?? 0 };
+        mudou.push("posicao");
+      }
+      if (mudou.length === 0) throw new Error("Nenhum campo para alterar foi informado.");
+      i.atualizadoEm = agora();
+      return { ideia: i, mudou };
+    });
+    return `Ideia atualizada (${mudou.join(", ")}):\n${linhaIdeia(b, ideia)}`;
+  })
+);
+
+servidor.registerTool(
+  "mudar_status_ideia",
+  {
+    title: "Mudar status da ideia",
+    description:
+      "Muda o status de uma ideia: nova, em_analise, aprovada ou descartada. Descartar exige motivo (vira veto). " +
+      "Ideia descartada não volta pela IA: só uma pessoa move no app. Para virar card use ideia_para_card.",
+    inputSchema: {
+      ideia: zIdeiaRef,
+      status: z.enum(STATUS_EDITAVEIS),
+      motivo: z.string().optional().describe("Obrigatório ao descartar; opcional nos outros (fica na linha do tempo)"),
+      organizacao: zOrg,
+    },
+  },
+  seguro(async (a: { ideia: string; status: (typeof STATUS_EDITAVEIS)[number]; motivo?: string; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const i = acharIdeia(doc, a.ideia);
+      const de = i.status;
+      if (!mudarStatus(i, a.status, IA, { motivo: a.motivo })) return `"${i.titulo}" já está em ${ROTULO_STATUS[a.status]}.`;
+      return `"${i.titulo}": ${ROTULO_STATUS[de]} → ${ROTULO_STATUS[a.status]}${a.status === "descartada" ? ` (motivo: ${i.motivoDescarte})` : ""}.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "comentar_ideia",
+  {
+    title: "Comentar ideia",
+    description: "Acrescenta um comentário na linha do tempo da ideia (nota, crítica, sugestão ou decisão), marcado como vindo da IA. O histórico nunca é apagado.",
+    inputSchema: {
+      ideia: zIdeiaRef,
+      texto: z.string().min(1),
+      tipo: z.enum(TIPOS_COMENTARIO).optional().describe("Padrão: nota"),
+      organizacao: zOrg,
+    },
+  },
+  seguro(async (a: { ideia: string; texto: string; tipo?: ComentarioIdeia["tipo"]; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const i = acharIdeia(doc, a.ideia);
+      comentar(i, a.texto, a.tipo ?? "nota", IA);
+      return `Comentário (${a.tipo ?? "nota"}) registrado em "${i.titulo}". Total: ${i.comentarios.length}.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "avaliar_ideia",
+  {
+    title: "Avaliar ideia",
+    description:
+      "Dá as 4 notas (força, democrático, esforço, urgência; 1 a 5), o teste do seguidor em 1 frase e um comentário com a justificativa. " +
+      "Ideia Nova passa para Em análise.",
+    inputSchema: {
+      ideia: zIdeiaRef,
+      forca: zNota.describe("O quanto o gancho prende"),
+      democratico: zNota.describe("Serve para qualquer dono de negócio"),
+      esforco: zNota.describe("5 = dá muito trabalho para produzir"),
+      urgencia: zNota.describe("5 = precisa sair logo"),
+      testeSeguidor: z.string().optional().describe('"O dono ganha algo concreto?" em 1 frase'),
+      justificativa: z.string().min(1).describe("Por que essas notas (vira comentário de crítica)"),
+      organizacao: zOrg,
+    },
+  },
+  seguro(async (a: {
+    ideia: string; forca: number; democratico: number; esforco: number; urgencia: number;
+    testeSeguidor?: string; justificativa: string; organizacao?: string;
+  }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const i = acharIdeia(doc, a.ideia);
+      i.notas = { forca: notaValida(a.forca), democratico: notaValida(a.democratico), esforco: notaValida(a.esforco), urgencia: notaValida(a.urgencia) };
+      if (a.testeSeguidor?.trim()) i.testeSeguidor = a.testeSeguidor.trim();
+      comentar(i, `Avaliação (${estrelas(i)}): ${a.justificativa.trim()}`, "critica", IA);
+      if (i.status === "nova") mudarStatus(i, "em_analise", IA);
+      i.atualizadoEm = agora();
+      return `"${i.titulo}" avaliada: ${estrelas(i)} · pontuação ${pontuacao(i)}/5 · status ${ROTULO_STATUS[i.status]}.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "ligar_ideias",
+  {
+    title: "Ligar ideias",
+    description:
+      "Liga duas ideias no mapa: combina (viram uma peça só), sequencia (a primeira vem antes), substitui (a primeira toma o lugar da segunda) " +
+      "ou duplicada (a primeira repete a segunda). Se já estavam ligadas, atualiza o tipo e a nota.",
+    inputSchema: {
+      de: zIdeiaRef,
+      para: zIdeiaRef,
+      tipo: z.enum(TIPOS_LIGACAO).optional().describe("Padrão: combina"),
+      nota: z.string().optional().describe("Por que se ligam"),
+      organizacao: zOrg,
+    },
+  },
+  seguro(async (a: { de: string; para: string; tipo?: TipoLigacao; nota?: string; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const de = acharIdeia(doc, a.de);
+      const para = acharIdeia(doc, a.para);
+      const l = ligar(doc, de.id, para.id, a.tipo ?? "combina", a.nota);
+      return `Ligadas: "${de.titulo}" ${ROTULO_LIGACAO[l.tipo].toLowerCase()} "${para.titulo}"${l.nota ? ` · "${l.nota}"` : ""}.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "desligar_ideias",
+  {
+    title: "Desligar ideias",
+    description: "Remove a ligação entre duas ideias.",
+    inputSchema: { de: zIdeiaRef, para: zIdeiaRef, organizacao: zOrg },
+  },
+  seguro(async (a: { de: string; para: string; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const de = acharIdeia(doc, a.de);
+      const para = acharIdeia(doc, a.para);
+      return desligar(doc, de.id, para.id)
+        ? `Ligação removida entre "${de.titulo}" e "${para.titulo}".`
+        : `"${de.titulo}" e "${para.titulo}" não estavam ligadas.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "sugerir_combinacoes",
+  {
+    title: "Sugerir combinações de ideias",
+    description:
+      "Devolve pares de ideias com o mesmo tema ou pilar que ainda não estão ligados (descartadas ficam de fora), para analisar se viram uma peça só. " +
+      "Depois de analisar, use ligar_ideias nos pares que fazem sentido.",
+    inputSchema: {
+      organizacao: zOrg,
+      marca: z.string().optional().describe('Só pares desta marca (nome ou id)'),
+      limite: z.number().int().min(1).max(60).optional().describe("Máximo de pares (padrão 20)"),
+    },
+    annotations: { readOnlyHint: true },
+  },
+  seguro(async (a: { organizacao?: string; marca?: string; limite?: number }) => {
+    const { b, doc } = await contextoIdeias(a.organizacao);
+    const pares = sugerirCombinacoes(doc, a.limite ?? 20, a.marca ? { marca: acharMarcaId(b, a.marca) } : undefined);
+    if (pares.length === 0) return "Nenhum par com o mesmo tema ou pilar ainda sem ligação.";
+    return [
+      `${pares.length} par(es) para analisar:`,
+      ...pares.map(
+        (p, n) =>
+          `${n + 1}. ${p.motivo}\n   A: ${p.a.titulo} (${ROTULO_STATUS[p.a.status]}, id: ${p.a.id})\n      ${p.a.resumo.slice(0, 160)}` +
+          `\n   B: ${p.b.titulo} (${ROTULO_STATUS[p.b.status]}, id: ${p.b.id})\n      ${p.b.resumo.slice(0, 160)}`
+      ),
+    ].join("\n");
+  })
+);
+
+servidor.registerTool(
+  "ideia_para_card",
+  {
+    title: "Transformar ideia em card",
+    description:
+      "Cria o card de conteúdo a partir da ideia e vincula os dois: copia título, tipo (o primeiro formato), briefing (resumo, teste do seguidor e fontes) e a data sugerida pela janela. " +
+      "A ideia fica como Virou card. Se a ideia já virou card, devolve o card que existe (não duplica). " +
+      "Sem campanha, usa a campanha geral da marca; sem etapa, a inicial (Ideias).",
+    inputSchema: {
+      ideia: zIdeiaRef,
+      campanha: z.string().optional().describe("Nome ou id da campanha (padrão: a geral da marca da ideia)"),
+      etapa: z.string().optional().describe("Nome ou id da etapa (padrão: a inicial, ex.: Ideias; outra opção comum: Briefing)"),
+      tipo: z.enum(TIPOS).optional().describe("Tipo do card (padrão: o primeiro formato da ideia)"),
+      organizacao: zOrg,
+    },
+  },
+  seguro(async (a: { ideia: string; campanha?: string; etapa?: string; tipo?: TipoConteudo; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(a.organizacao);
+    const ideia = acharIdeia(await k.lerIdeias(org.id), a.ideia);
+    if (ideia.status === "descartada") {
+      throw new Error(`"${ideia.titulo}" foi descartada (${ideia.motivoDescarte ?? "sem motivo"}). Ideia descartada só volta se uma pessoa mover no app.`);
+    }
+    // 1) O card: se ja existe (por qualquer um dos dois vinculos), reaproveita.
+    const r = await k.alterarBoard(org.id, (b) => {
+      const existente = cardExistenteDaIdeia(b, ideia);
+      if (existente) return { card: existente, board: b, novo: false };
+      const camp = a.campanha ? acharCampanha(b, a.campanha) : campanhaPadraoDaIdeia(b, ideia);
+      if (!camp) throw new Error("Não há campanha ativa para receber o card. Crie uma campanha no app ou informe a campanha.");
+      const card = cardDaIdeia(ideia, { campanhaId: camp.id, etapa: a.etapa ? acharEtapa(b, a.etapa).id : inicialIdDe(b), tipo: a.tipo });
+      b.cards = [card, ...b.cards];
+      return { card, board: b, novo: true };
+    });
+    // 2) O vinculo na ideia (e o status Virou card).
+    await k.alterarIdeias(org.id, (doc) => {
+      const i = doc.ideias.find((x) => x.id === ideia.id);
+      if (i) vincularCard(i, r.card.id, IA);
+    });
+    return [
+      r.novo ? `Card criado a partir de "${ideia.titulo}":` : `"${ideia.titulo}" já tinha virado card (nada foi duplicado):`,
+      linhaCard(r.board, r.card, true),
+      `Abrir: ${k.link(`/campanha/${r.card.campanhaId}`)}`,
+    ].join("\n");
+  })
+);
+
+servidor.registerTool(
+  "excluir_ideia",
+  {
+    title: "Excluir ideia",
+    description: "Apaga uma ideia, só se o status for Nova (ex.: criada por engano). As demais não se apagam: descarte com mudar_status_ideia, para o histórico ficar.",
+    inputSchema: { ideia: zIdeiaRef, organizacao: zOrg },
+    annotations: { destructiveHint: true },
+  },
+  seguro(async ({ ideia, organizacao }: { ideia: string; organizacao?: string }) => {
+    const k = kando();
+    const org = await k.organizacao(organizacao);
+    return k.alterarIdeias(org.id, (doc) => {
+      const i = excluirIdeia(doc, acharIdeia(doc, ideia).id);
+      return `Ideia "${i.titulo}" excluída.`;
+    });
+  })
+);
+
+servidor.registerTool(
+  "vetos",
+  {
+    title: "Vetos (ideias descartadas)",
+    description: "Lista os títulos e os motivos das ideias descartadas. Consulte antes de propor ideias: tema vetado não deve ser reproposto.",
+    inputSchema: { organizacao: zOrg, marca: z.string().optional().describe("Nome ou id da marca") },
+    annotations: { readOnlyHint: true },
+  },
+  seguro(async ({ organizacao, marca }: { organizacao?: string; marca?: string }) => {
+    const { b, doc } = await contextoIdeias(organizacao);
+    const lista = filtrarIdeias(vetos(doc), { marca: marca ? acharMarcaId(b, marca) : undefined });
+    if (lista.length === 0) return "Nenhuma ideia descartada: não há vetos.";
+    return [
+      `${lista.length} veto(s). Não reproponha estes temas:`,
+      ...lista.map((i) => `- ${i.titulo} · ${nomeMarcaIdeia(b, i.marca)}${i.tema ? ` · tema ${i.tema}` : ""} · motivo: ${i.motivoDescarte ?? "sem motivo"}`),
+    ].join("\n");
   })
 );
 
